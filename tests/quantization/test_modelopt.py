@@ -57,6 +57,7 @@ from vllm.model_executor.layers.vocab_parallel_embedding import (
 )
 from vllm.model_executor.model_loader.weight_utils import get_quant_config
 from vllm.platforms import current_platform
+from vllm.utils.deep_gemm import is_deep_gemm_e8m0_used
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -1353,10 +1354,12 @@ def test_modelopt_fp8_pb_wo_checkpoint_setup(monkeypatch, dist_init, workspace_i
     assert gate_up_proj.weight.dtype == fp8_dtype
     assert down_proj.weight.dtype == fp8_dtype
 
-    # Block scales are materialized as a 2D [out_blk, in_blk] tensor.
+    # Block scales are materialized as a 2D [out_blk, in_blk] tensor. With
+    # DeepGEMM's UE8M0 scales (SM100+), four exponents are packed per int32.
+    scale_dtype = torch.int32 if is_deep_gemm_e8m0_used() else torch.float32
     for projection in (qkv_proj, o_proj, gate_up_proj, down_proj):
         assert hasattr(projection, "weight_scale")
-        assert projection.weight_scale.dtype == torch.float32
+        assert projection.weight_scale.dtype == scale_dtype
         assert projection.weight_scale.dim() == 2
 
     monkeypatch.setattr(Attention, "forward", lambda _, q, k, v: q.contiguous())
